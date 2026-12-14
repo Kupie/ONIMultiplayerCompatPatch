@@ -1,40 +1,61 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 using MultiplayerCompatPatch.Infrastructure;
+using UnityEngine;
 
 namespace MultiplayerCompatPatch.ResearchQueueCompat
 {
-    /// <summary>
-    /// Compat shims for peterhaneve/ONIMods' ResearchQueue.
-    ///
-    /// ResearchQueue and ONI Together both patch ResearchEntry.OnResearchClicked, and ONI Together
-    /// additionally patches Research.SetActiveResearch (Postfix, host-authoritative full-state
-    /// broadcast) and Research.AddTechToQueue is where ResearchQueue itself does its real queueing
-    /// work (mutating vanilla's own queuedTech list in place - there is no separate ResearchQueue
-    /// data structure to reconcile).
-    ///
-    /// Rather than fight over OnResearchClicked's patch ordering, this module intercepts one level
-    /// lower: on a non-host client, it prevents the local mutation of Research.queuedTech /
-    /// active research from taking effect at all, and instead sends a small compat request packet
-    /// to the host describing the intended action. The host-side handler invokes ResearchQueue's
-    /// own Research.AddTechToQueue (via reflection - Harmony's patch on it will run since it's the
-    /// same process) so the queueing logic runs with host authority. Because that call bottoms out
-    /// in Research.SetActiveResearch either way, ONI Together's own existing ResearchPatch Postfix
-    /// picks up the resulting state change and broadcasts it to all clients - this module does not
-    /// need to build its own broadcast for queue contents, only the client->host request.
-    /// </summary>
     public static class ResearchQueueCompatPatches
     {
-        public const string AssemblyName = "ResearchQueue";
-        public const string ResearchQueuePatchesType = "PeterHan.ResearchQueue.ResearchQueuePatches";
+        private const string ResearchQueueType = "PeterHan.ResearchQueue.ResearchQueuePatches";
+        private const string StateType = "ONI_Together.Networking.Packets.World.ResearchStatePacket";
+        private static readonly FieldInfo QueueField = AccessTools.Field(typeof(Research), "queuedTech");
+        private static readonly FieldInfo ScreenField = AccessTools.Field(typeof(ManagementMenu), "researchScreen");
+        internal static readonly MethodInfo AddTech = AccessTools.Method(typeof(Research), "AddTechToQueue", new[] { typeof(Tech) });
+        internal static bool Enabled { get; private set; }
+
+        internal static List<TechInstance> Queue(Research research) =>
+            (List<TechInstance>)QueueField.GetValue(research);
+
+        internal static void RefreshEntries(IEnumerable<TechInstance> entries, bool selected)
+        {
+            var menu = ManagementMenu.Instance;
+            if (menu == null || !(ScreenField?.GetValue(menu) is ResearchScreen screen)) return;
+            foreach (var item in entries)
+                screen.GetEntry(item.tech)?.QueueStateChanged(selected);
+        }
 
         public static void TryApply(Harmony harmony)
         {
-            if (!ModPresence.IsAssemblyLoaded(AssemblyName) || !ModPresence.TypeExists(ResearchQueuePatchesType))
-            {
+            if (!ModPresence.IsAssemblyLoaded("ResearchQueue") || !ModPresence.TypeExists(ResearchQueueType))
                 return;
-            }
 
-            ResearchQueueClientRedirectPatches.Apply(harmony);
+            try
+            {
+                var type = AccessTools.TypeByName(StateType);
+                var state = type == null ? null : AccessTools.Method(type, "ProcessResearchState",
+                    new[] { typeof(List<string>), typeof(List<string>), typeof(string) });
+                var click = AccessTools.Method(typeof(ResearchEntry), "OnResearchClicked");
+                var cancel = AccessTools.Method(typeof(ResearchEntry), "OnResearchCanceled");
+                if (state == null || click == null || cancel == null || QueueField == null || AddTech == null)
+                    throw new MissingMemberException("Research Queue or ONI Together hooks have changed.");
+
+                var hooks = typeof(ResearchQueueClientRedirectPatches);
+                harmony.Patch(state, prefix: new HarmonyMethod(hooks, nameof(ResearchQueueClientRedirectPatches.BeforeState)),
+                    postfix: new HarmonyMethod(hooks, nameof(ResearchQueueClientRedirectPatches.AfterState)));
+                harmony.Patch(click, prefix: new HarmonyMethod(hooks, nameof(ResearchQueueClientRedirectPatches.Click))
+                    { priority = Priority.First });
+                harmony.Patch(cancel, prefix: new HarmonyMethod(hooks, nameof(ResearchQueueClientRedirectPatches.Cancel))
+                    { priority = Priority.First });
+                Enabled = true;
+                Debug.Log("[MultiplayerCompatPatch] Research Queue sync enabled.");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[MultiplayerCompatPatch] Research Queue sync disabled: " + e);
+            }
         }
     }
 }

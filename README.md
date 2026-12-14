@@ -1,45 +1,56 @@
-# MultiplayerCompatPatch
+# Multiplayer Compat Patch 1.1.0
 
-A standalone Oxygen Not Included Harmony mod that patches four independent single-player mods from
-the outside so they behave correctly when [Oxygen Not Included Together](https://github.com/Lyraedan/Oxygen_Not_Included_Together)
-(multiplayer) is also active:
+A Harmony mod for [ONI Together](https://github.com/Lyraedan/Oxygen_Not_Included_Together/releases/tag/v0.8.2).
+Install any combination of the following mods on all peers.
 
-- [MoveThisHere](https://github.com/DoctorFeelGoodMD/OxygenNotIncluded-Mods) (`HaulingPoint`)
-- [SignsTagsAndRibbons](https://github.com/pether-pg/ONI_Mods_byPether)
-- [Scaffolds](https://github.com/nathantalewis/oni-scaffolds) (`Scaffold`)
-- [ResearchQueue](https://github.com/peterhaneve/ONIMods)
+| Mod | What the patch synchronizes |
+| --- | --- |
+| [Research Queue](https://steamcommunity.com/sharedfiles/filedetails/?id=1893887916) | Selection, Shift-clicks, cancellation, dependent removal and queue order |
+| [Move This Here](https://steamcommunity.com/sharedfiles/filedetails/?id=2667816955) | Instant placement and hauling point removal |
+| [Scaffolds](https://steamcommunity.com/sharedfiles/filedetails/?id=3103376569) | Instant placement, removal and self-destruct settings |
+| [Signs, Tags and Ribbons](https://steamcommunity.com/sharedfiles/filedetails/?id=2883096049) | Sign variants |
 
-This mod does not modify, fork, or reference the source of any of those four mods, or of ONI
-Together itself. All patching is done via Harmony, targeting each mod's types/methods by string
-(`AccessTools.TypeByName`) so a missing target mod is a graceful no-op rather than a crash. Each
-target mod's assembly must actually be loaded (checked via `Infrastructure.ModPresence`) for that
-target's compat patches to apply, so any subset of the four mods can be installed. The one hard
-dependency is a NuGet `PackageReference` on ONI Together's own `ONI_Together_API` package, which is
-designed to no-op safely when ONI Together isn't installed (see its `README_NUGET.md`).
+## Install
 
-See `NOTES.md` for exactly what's been verified against current source for each mod vs. what's
-inferred and still needs empirical host+client testing.
+Use the **same patch version and mod set on the host and every client**. The research
+request format changed in 1.1.0. Remove any older duplicate installation before playing.
 
-## Building
+Place the following four files together under
+`Documents\Klei\OxygenNotIncluded\mods\Local\MultiplayerCompatPatch\` and enable the mod in ONI.
 
-Requires the .NET SDK and an Oxygen Not Included install. Point the `ONIPath` MSBuild property (or
-an `ONIPath` environment variable) at your ONI install root - the folder containing
-`OxygenNotIncluded_Data` - then:
+- `MultiplayerCompatPatch.dll`
+- `ONI_Together_API.dll`
+- `mod.yaml`
+- `mod_info.yaml`
 
+The API DLL ships with the patch. ONI Together itself is installed separately.
+Without Together, the compatibility hooks remain inactive.
+
+## Build
+
+Use the .NET SDK with the game installed. The project targets `netstandard2.1` and
+accepts the game root through `ONIPath` or `ONI_INSTALL_DIR`.
+
+```powershell
+dotnet build MultiplayerCompatPatch.csproj -c Release -p:ONIPath="C:\Steam\steamapps\common\OxygenNotIncluded"
 ```
-dotnet build /p:ONIPath="C:\...\Oxygen Not Included"
+
+The four install files are in `bin/Release`. The default build uses
+[ONI_Together_API 0.8.1](https://www.nuget.org/packages/ONI_Together_API/0.8.1).
+To verify a locally built Together API, pass its packed DLL explicitly.
+
+```powershell
+$api = Resolve-Path "..\Oxygen_Not_Included_Together\ONI_Together_API\bin\Release\netstandard2.1\ONI_Together_API.dll"
+dotnet build MultiplayerCompatPatch.csproj -c Release "-p:TogetherApiPath=$api" -o bin/LocalApi
 ```
 
-The project targets `netstandard2.1`, not `net471`/`net48` (the classic-Framework target most
-Harmony-only ONI mods use, post-Aqua-update) - `netstandard2.1` is what bridges ONI Together (which
-also targets `netstandard2.1`) with the base game and the four target mods (`net48`). See NOTES.md
-for why that matters and isn't a mistake.
+## Research regression checks
 
-This mod's own dev environment had no `dotnet` SDK reachable (Microsoft's download CDN was blocked
-by an outbound proxy) and no ONI install, so it couldn't be built or run with `dotnet build`/in-game.
-It has, however, been compiled clean with the Mono C# compiler against the real `ONI_Together_API.dll`
-pulled from nuget.org and real Klei game assemblies, and every vanilla game API surface it touches
-has been cross-checked against a full decompilation of the actual current (post-Aqua) game assemblies
-- see NOTES.md for exactly what that did and didn't catch, including two real accessibility changes
-it caught. Build with the real SDK and playtest host + client for every scenario in NOTES.md before
-trusting this in a real game.
+With .NET 9 and the Together checkout alongside this repository, run
+
+```powershell
+dotnet run --project Tests/ResearchSync.csproj -c Release
+```
+
+Use `-p:TogetherRoot="C:\path\to\Oxygen_Not_Included_Together"` for another checkout.
+See [verification notes](NOTES.md) for test coverage and the remaining in-game checks.

@@ -19,7 +19,10 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>MultiplayerCompatPatch</AssemblyName>
     <RootNamespace>MultiplayerCompatPatch</RootNamespace>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Version>1.1.0</Version>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- Keep the .NET test runner's Harmony DLL out of game assembly resolution. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**</DefaultItemExcludes>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!--
       ONIPath must point at the ONI install root (the folder containing OxygenNotIncluded_Data),
@@ -61,20 +64,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!--
-      Soft dependency on the multiplayer mod: safe to reference even when ONI Together isn't
-      installed, since MP_Mod_Info.MultiplayerModPresent / the API's own reflection-based design
-      no-ops gracefully. This is the one hard reference this project takes - everything else
-      (the four target mods) is patched via string-based Harmony targeting so a missing mod is a
-      graceful no-op instead of a TypeLoadException. See README_NUGET.md in the ONI Together repo.
-    -->
-    <!--
-      Pinned to the latest version published on nuget.org as of 2026-08-08
-      (https://api.nuget.org/v3-flatcontainer/oni_together_api/index.json). ONI Together is
-      pre-alpha and this package is itself pre-release (0.x-alpha) - re-check that URL for a newer
-      version before relying on this pin for long.
-    -->
-    <PackageReference Include="ONI_Together_API" Version="0.7.2-alpha.0.34" />
+    <None Update="mod.yaml;mod_info.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="ONI_Together_API" Version="0.8.1" Condition="'$(TogetherApiPath)' == ''" />
+    <!-- Optional verification against the packed API built from a local Together checkout. -->
+    <Reference Include="ONI_Together_API" Condition="'$(TogetherApiPath)' != ''">
+      <HintPath>$(TogetherApiPath)</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
-
 </Project>
